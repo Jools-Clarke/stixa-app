@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>img { max-width: 100%; height: auto; }</style>
+<title>stixa</title>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+</head>
+<body>
+<p><a href="../?full">full version</a></p>
+<p><input type="file" id="file" accept=".csv,.dat"></p>
+<p><img id="spec" alt="" width="800" hidden></p>
+<p>
+  <label>samples <input id="ns" type="number" value="3000" min="100" max="100000" step="100"></label>
+  <label>R* [Rsun] <input id="rs" type="number" step="any" value="0.835"></label>
+  <label>Mp [MJup] <input id="mp" type="number" step="any" value="0.02621"></label>
+  <button id="run" disabled>Run</button>
+  <span id="status">loading model</span>
+</p>
+<p><img id="corner" alt="" width="900" hidden></p>
+<p><button id="export" hidden>Export HDF5</button></p>
+
+<script src="../spectra.js"></script>
+<script src="../retrieval.js"></script>
+<script type="module">
+import h5wasm from "https://cdn.jsdelivr.net/npm/h5wasm@0.11.1/dist/esm/hdf5_hl.js";
+
+const $ = id => document.getElementById(id), status = s => $("status").textContent = s;
+let meta, model, spectrum = null, fileName = "spectrum", result = null;
+
+const PRELOADED = `1.1263 0.00095 1.2e-05 0.0215
+1.1478 0.000945 1.2e-05 0.02115
+1.1686 0.000926 1.2e-05 0.0205
+1.1888 0.000924 1.1e-05 0.0199
+1.2084 0.00093 1.2e-05 0.01935
+1.2275 0.000935 1.1e-05 0.01905
+1.2465 0.000909 1.1e-05 0.019
+1.2655 0.000915 1.1e-05 0.01915
+1.2848 0.000903 1.2e-05 0.01915
+1.3038 0.000913 1.1e-05 0.0189
+1.3226 0.000912 1.1e-05 0.01885
+1.3415 0.00092 1.1e-05 0.01895
+1.3605 0.000928 1.1e-05 0.0193
+1.3801 0.000949 1.1e-05 0.01975
+1.4 0.000955 1.1e-05 0.02005
+1.4202 0.000961 1.1e-05 0.0203
+1.4406 0.00097 1.1e-05 0.02065
+1.4615 0.000937 1.1e-05 0.02125
+1.4831 0.000958 1.2e-05 0.0219
+1.5053 0.000925 1.2e-05 0.02245
+1.528 0.000944 1.2e-05 0.02315
+1.5516 0.000938 1.2e-05 0.0241
+1.5762 0.000957 1.2e-05 0.02525
+1.6021 0.000937 1.2e-05 0.02665
+1.6295 0.000932 1.3e-05 0.0274`;
+
+function load(text, name) {
+  try {
+    spectrum = parseSpectrum(text); fileName = name.replace(/\.[^.]*$/, "");
+    $("spec").src = plotSpectra([spectrum]); $("spec").hidden = false;
+    $("corner").hidden = $("export").hidden = true; result = null;
+    status(`${spectrum.wl.length} bins`);
+  } catch (e) { spectrum = null; $("spec").hidden = true; status("error: " + e.message); }
+}
+$("file").onchange = async () => { const f = $("file").files[0]; if (f) load(await f.text(), f.name); };
+load(PRELOADED, "HD3167c_G21.dat");
+
+$("run").onclick = async () => {
+  if (!spectrum) return status("upload a spectrum first");
+  const rs = +$("rs").value, mp = +$("mp").value, ns = Math.round(+$("ns").value);
+  if (!(rs > 0 && mp > 0)) return status("R* and Mp must be > 0");
+  if (!(ns >= 100 && ns <= 100000)) return status("samples must be 100 to 100000");
+  $("run").disabled = true; status("running"); await new Promise(r => setTimeout(r, 30));
+  try {
+    const t0 = performance.now(), x = await retrieve(model, [spectrum], rs, mp, ns);
+    result = { x, n: ns, rs, mp, date: new Date().toISOString() };
+    $("corner").src = plotCorner(meta, x, ns); $("corner").hidden = false; $("export").hidden = false;
+    status(`${ns} samples in ${((performance.now() - t0) / 1000).toFixed(2)} s`);
+  } catch (e) { status("error: " + e.message); }
+  $("run").disabled = false;
+};
+
+$("export").onclick = async () => {
+  try {
+  const { FS } = await h5wasm.ready, path = "posterior.h5", s = spectrum;
+  const f = new h5wasm.File(path, "w");
+  f.create_group("spectrum");
+  f.create_dataset({ name: "samples", data: result.x, shape: [result.n, D], dtype: "<f4" });
+  f.get("samples").create_attribute("columns", meta.labels);
+  for (const k of ["wl", "width", "depth", "sigma"]) f.create_dataset({ name: `spectrum/${k}`, data: Float64Array.from(s[k]), dtype: "<d" });
+  f.create_attribute("star_radius_rsun", result.rs);
+  f.create_attribute("planet_mass_mjup", result.mp);
+  f.create_attribute("input_file", fileName);
+  f.create_attribute("model", "seed1");
+  f.create_attribute("n_samples", result.n, null, "<i8");  // an integer, not a JS float
+  f.create_attribute("date_run_utc", result.date);
+  f.create_attribute("generator", "stixa");
+  f.create_attribute("stixa_version", STIXA_VERSION);
+  f.create_attribute("labels", meta.labels);
+  f.close();
+  const blob = new Blob([FS.readFile(path)], { type: "application/x-hdf5" });
+  FS.unlink(path);
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${fileName}_posterior.h5` });
+  a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { status("export error: " + e.message); }
+};
+
+try {
+  model = await loadModel("../"); meta = model.meta;
+  status(""); $("run").disabled = false;
+} catch (e) { status("failed to load: " + e.message); }
+</script>
+</body>
+</html>

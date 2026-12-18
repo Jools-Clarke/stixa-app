@@ -1,0 +1,5 @@
+# planet = GJ3470b
+# star_radius_rsun = 0.48
+# planet_mass_mjup = 0.043
+# wavelength_um transit_depth transit_depth_error bin_width_um
+0.552 0.005912 0.000185 0.049

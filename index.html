@@ -1,0 +1,1253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stixa</title>
+<script>
+  // phones go to the demo, unless they came back from it on purpose (?full)
+  if (matchMedia("(max-width: 799px)").matches && !location.search.includes("full")) location.replace("demo/");
+</script>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+<script src="spectra.js"></script>
+<script src="retrieval.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/dockview@8.11.1/dist/styles/dockview.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/wunderbaum@0.15.0/dist/wunderbaum.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+<script type="importmap">
+  { "imports": { "dockview-core": "https://cdn.jsdelivr.net/npm/dockview-core@8.11.1/dist/package/main.esm.mjs" } }
+</script>
+<style>
+  :root {
+    --bg: #ffffff; --chrome: #f3f3f3; --chrome-2: #e8e8e8; --border: #e2e2e2; --fg: #1f1f1f; --muted: #6e6e6e;
+    --accent: #000; --accent-soft: #e0e0e0; --bad: #c62828;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: var(--fg);
+  }
+  html, body { height: 100%; margin: 0; }
+  [hidden] { display: none !important; }  /* a class's display (e.g. .menu's flex) must not override hidden */
+  body { display: grid; grid-template-rows: auto 1fr auto; background: var(--chrome); }
+  button, select, input { font: inherit; color: inherit; }
+  *, *::before, *::after { border-radius: 0 !important; }  /* square corners everywhere, the libraries' too */
+  input[type=number] { appearance: textfield; -moz-appearance: textfield; }  /* number fields: a plain box, no up/down arrows */
+  input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  /* square dropdowns: the native ones are drawn rounded on macOS whatever the CSS says, so they get a plain box and arrow */
+  select { appearance: none; -webkit-appearance: none; border: 1px solid var(--border); background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%236e6e6e'/%3E%3C/svg%3E") no-repeat right 7px center; padding: 2px 24px 2px 8px; }
+  button { cursor: pointer; }
+  .bad { color: var(--bad); }
+  .muted { color: var(--muted); }
+
+  /* title bar: menus, then the main actions */
+  #titlebar { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; background: var(--chrome-2); border-bottom: 1px solid var(--border); }
+  #menubar { display: flex; }
+  #brand { height: 22px; display: block; }
+  /* a splash with the logo at load: CSS only, so it can't hang; it never takes a click */
+  #splash { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--bg); pointer-events: none; animation: splash-out .5s ease 1s forwards; }
+  #splash img { width: min(520px, 70vw); }
+  @keyframes splash-out { to { opacity: 0; visibility: hidden; } }
+  #menubar details { position: relative; }
+  #menubar summary { list-style: none; padding: 4px 9px; cursor: default; user-select: none; }
+  #menubar summary::-webkit-details-marker { display: none; }
+  #menubar summary:hover, #menubar details[open] > summary { background: #d9d9d9; }
+  .menu, #menubar details > div { position: absolute; top: calc(100% + 2px); left: 0; z-index: 100; min-width: 210px; display: flex; flex-direction: column;
+    padding: 4px; background: #fff; border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, .14); }
+  .menu button, #menubar details > div button { text-align: left; background: none; border: 0; padding: 6px 10px; cursor: default; }
+  .menu button:hover:not(:disabled), #menubar details > div button:hover:not(:disabled) { background: #000; color: #fff; }
+  .menu button:disabled, #menubar details > div button:disabled { color: #aaa; }
+  .menu hr, #menubar hr { border: 0; border-top: 1px solid var(--border); margin: 4px 2px; }
+  #actions { display: flex; gap: 2px; margin-left: 8px; padding-left: 10px; border-left: 1px solid #cfcfcf; }
+  #actions button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; background: none; border: 0; white-space: nowrap; }
+  #actions button:hover { background: #d9d9d9; }
+
+  /* sidebar (explorer) | sash | docking area */
+  #main { display: flex; min-height: 0; }
+  #sidebar { width: 270px; min-width: 170px; max-width: 60vw; display: flex; flex-direction: column; background: var(--chrome); border-right: 1px solid var(--border); }
+  #sash { width: 5px; margin: 0 -3px; z-index: 5; cursor: col-resize; }
+  #sash:hover, #sash.drag { background: var(--accent); }
+  #dock { flex: 1; min-width: 0; }
+  .side-head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 6px 0 14px;
+    font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--muted); }
+  .icon-btn { background: none; border: 0; padding: 3px 5px; color: var(--muted); line-height: 1; }
+  .icon-btn:hover { background: #dcdcdc; color: var(--fg); }
+  #explorer { flex: 1; min-height: 0; }
+  #explorer.wunderbaum { border: 0; background: transparent; --wb-active-color: var(--accent-soft); --wb-focus-border-color: var(--accent); }
+  #sidebar.drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
+  /* the tree sizes titles to the row; let them shrink so each item's status shows at the right */
+  #explorer .wb-node { display: flex; align-items: center; }
+  #explorer .wb-node > i { flex: none; }  /* indent, expander and icon keep their size: a long name is cut, not them */
+  #explorer .wb-title { width: auto !important; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .wb-status { margin-left: auto; padding: 0 10px 0 8px; flex: none; color: var(--muted); font-size: 11px; }
+  .wb-bad .wb-title, .wb-bad .wb-status { color: var(--bad); }
+
+  /* status bar */
+  #statusbar { display: flex; align-items: center; gap: 16px; height: 24px; padding: 0 10px; background: #000; color: #fff; font-size: 12px; }
+  #statusbar .grow { flex: 1; }
+  #status-left { display: flex; align-items: center; gap: 16px; height: 100%; }
+  #bar { -webkit-appearance: none; appearance: none; width: 140px; height: 6px; border: 0; overflow: hidden; background: rgba(255, 255, 255, .3); }
+  #bar::-webkit-progress-bar { background: rgba(255, 255, 255, .3); }
+  #bar::-webkit-progress-value { background: #fff; transition: width .2s; }
+  #bar::-moz-progress-bar { background: #fff; }
+  #statusbar button { background: none; border: 0; color: #fff; padding: 0 6px; height: 100%; display: inline-flex; gap: 5px; align-items: center; }
+  #statusbar button:hover { background: rgba(255, 255, 255, .15); }
+
+  /* panels inside the docking area */
+  .panel { height: 100%; overflow: auto; box-sizing: border-box; padding: 0 18px 18px; background: var(--bg); }
+  .panel-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: 6px; white-space: nowrap; padding: 10px 0 8px; margin-bottom: 6px;
+    background: var(--bg); border-bottom: 1px solid var(--border); }
+  .panel-bar .crumb { font-weight: 600; }
+  .bar-top, .bar-controls, .bar-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .bar-top { justify-content: flex-end; }  /* button blocks on the right, each wrapping on its own */
+  .bar-title { margin-right: auto; }
+  .seg { display: inline-flex; border: 1px solid var(--border); overflow: hidden; }
+  .seg button { border: 0; background: #fff; padding: 3px 10px; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .panel img { max-width: 100%; height: auto; display: block; }
+  .panel-bar select { max-width: 100%; }
+  .panel.fit { display: flex; flex-direction: column; overflow: hidden; }
+  .plot { flex: 1; min-height: 0; position: relative; }
+  .plot-small .legend-row { visibility: hidden; }
+  .plot .too-small { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; }
+  .plot img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .pick { position: relative; }
+  .pick summary { cursor: default; padding: 2px 8px; border: 1px solid var(--border); background: #fff; list-style: none; }
+  .pick summary::after { content: " \25BE"; }
+  .pick-list { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; background: #fff; border: 1px solid var(--border);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .15); padding: 6px 10px; }
+  .pick-list label { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+  .panel p button { padding: 3px 10px; border: 1px solid var(--border); background: #fff; }
+  .legend-row { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 4px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; }
+  .problems li { margin: 4px 0; }
+  pre.raw { margin: 0 0 14px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .empty-hint { height: 100%; display: flex; align-items: center; justify-content: center; color: var(--muted); text-align: center; line-height: 1.7; background: var(--bg); }
+  .logo { display: block; width: 300px; max-width: 80%; max-height: 80%; object-fit: contain; margin: 0 auto 14px; }
+  .empty-hint > div { width: 100%; }
+  .empty-hint .logo { width: 60%; max-width: 600px; }  /* bigger on the empty dock */
+  .logo-bg { flex: 1; min-height: 0; display: grid; place-items: center; }  /* a plot with nothing chosen yet */
+  .logo-bg .logo { margin: 0; }
+
+  /* tabs: title, then a pin (solid when pinned, faint on a preview) and close */
+  .tab { display: flex; align-items: center; gap: 2px; height: 100%; padding: 0 4px 0 10px; }
+  .tab .title.preview { font-style: italic; }
+  .tab button { background: none; border: 0; padding: 1px 3px; color: inherit; line-height: 1; }
+  .tab button:hover { background: rgba(0, 0, 0, .1); }
+  .tab .pin.off { opacity: .25; }
+  /* a pane flashes (a black frame, twice) when an "open" button finds its view already open there */
+  .dv-groupview { position: relative; }
+  .dv-groupview.flash::after { content: ""; position: absolute; inset: 0; border: 2px solid #000; pointer-events: none; z-index: 20; opacity: 0;
+    animation: flash .8s ease; }
+  @keyframes flash { 0%, 40% { opacity: 1; } 20%, 100% { opacity: 0; } }
+  /* tabs that don't fit: just a "+N" count, no dropdown list (move or close tabs to reach them) */
+  .dv-tabs-overflow-dropdown-root { pointer-events: none; }
+  .dv-tabs-overflow-dropdown-default > svg { display: none; }
+  .dv-tabs-overflow-dropdown-default > span::before { content: "+"; }
+
+  dialog { border: 1px solid var(--border); box-shadow: 0 16px 48px rgba(0, 0, 0, .2); padding: 18px 20px; min-width: 320px; }
+  dialog h3 { margin: 0 0 12px; font-size: 14px; }
+  dialog label { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  dialog label.spread { justify-content: space-between; }  /* the field flush right, in line with the list and Done */
+  /* the model list: striped rows, scrolls past ~5, the chosen one black */
+  .model-list { height: 130px; overflow-y: auto; border: 1px solid var(--border); margin-bottom: 14px; }
+  .model-list div { padding: 4px 8px; cursor: default; }
+  .model-list div:nth-child(even) { background: #f0f0f0; }
+  .model-list div[aria-selected="true"] { background: #000; color: #fff; }
+  .model-list:focus-visible { outline: 1px solid #000; outline-offset: 1px; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  dialog .buttons button { padding: 5px 14px; border: 1px solid var(--border); background: #fff; }
+  dialog .buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  dialog p { margin: 0 0 8px; }
+  #about-pane { max-width: 520px; }
+  .cites { margin: 0 0 8px; padding-left: 18px; line-height: 1.6; }
+  #small { margin: 0; padding: 6px 10px; background: #fff3cd; }
+
+  /* the tutorial (tour.js): a banner to leave it; a yellow box joined by a wedge to the framed feature it explains */
+  #tour-banner { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: #ffe066; border-bottom: 1px solid #000; }
+  #tour-banner b { margin-right: auto; }
+  #tour-banner button, #tour-exits button { padding: 3px 10px; border: 1px solid #000; background: #fff; }
+  #tour-exits { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+  #tour { position: fixed; inset: 0; z-index: 900; pointer-events: none; }  /* the app stays usable under it: only the box takes clicks */
+  #tour svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #tour-wedge { fill: rgba(255, 214, 64, .45); }
+  #tour-hl { position: absolute; border: 4px solid #000; box-sizing: border-box; box-shadow: 0 0 0 3px #ffd640; }  /* yellow edge: seen on dark too */
+  #tour-box { position: absolute; width: 440px; min-height: 170px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;
+    gap: 14px; padding: 16px 18px; background: #ffec99; border: 3px solid #000; font-size: 17px; line-height: 1.4; pointer-events: auto; }
+  #tour-box p { margin: 0; }
+  #tour.dragging #tour-box { pointer-events: none; }
+  #tour-drop { position: absolute; box-sizing: border-box; border: 3px dashed #000; background: rgba(255, 214, 64, .5); }  /* where a drag step's tab or file must land */  /* a tab or file dragged over the box drops on the pane under it */
+  #tour-nav { display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-size: 18px; }
+</style>
+</head>
+<body>
+<div id="splash" aria-hidden="true"><img src="logo-dark.svg" alt=""></div>
+<div>
+  <div id="tour-banner" hidden><b>Tutorial</b>
+    <button class="tour-stay">Exit, go to the demo study</button>
+    <button class="tour-blank">Exit, start a new blank study</button>
+  </div>
+  <p id="small" hidden>This works better on a bigger screen. <a href="demo/">Demo</a></p>
+  <div id="titlebar">
+    <img id="brand" src="logo-light.svg" alt="stixa">
+    <nav id="menubar">
+      <details><summary>File</summary><div>
+        <button data-act="new">New study</button>
+        <button data-act="new-folder">New observation</button>
+        <hr>
+        <button data-act="import">Import…</button>
+        <button data-act="model">Model…</button>
+        <button data-act="plot">Plot</button>
+        <button data-act="export">Export…</button>
+      </div></details>
+      <details><summary>Edit</summary><div>
+        <button data-act="undo" id="undo" disabled>Undo</button>
+      </div></details>
+      <details><summary>View</summary><div>
+        <button data-act="show-warnings">Problems</button>
+        <hr>
+        <button data-act="close-tabs">Close all tabs</button>
+      </div></details>
+      <details><summary>Help</summary><div>
+        <button data-act="tour">Tutorial</button>
+        <button data-act="demo">Demo study</button>
+        <button data-act="about">About</button>
+      </div></details>
+    </nav>
+    <div id="actions">
+      <button data-act="new"><i class="bi bi-file-earmark-plus"></i>New study</button>
+      <button data-act="import"><i class="bi bi-box-arrow-in-down"></i>Import</button>
+      <button data-act="model"><i class="bi bi-sliders"></i>Model</button>
+      <button data-act="plot"><i class="bi bi-bar-chart-line"></i>Plot</button>
+      <button data-act="export"><i class="bi bi-box-arrow-up"></i>Export</button>
+    </div>
+  </div>
+</div>
+
+<div id="main">
+  <aside id="sidebar">
+    <div class="side-head"><span>OBSERVATIONS</span><span>
+      <button class="icon-btn" data-act="new-folder" title="New observation"><i class="bi bi-folder-plus"></i></button>
+      <button class="icon-btn" data-act="collapse" title="Collapse all"><i class="bi bi-arrows-collapse"></i></button>
+    </span></div>
+    <div id="explorer"></div>
+  </aside>
+  <div id="sash"></div>
+  <div id="dock"></div>
+</div>
+
+<footer id="statusbar">
+  <span id="status-left"><span id="engine">loading model</span>
+  <progress id="bar" max="1" value="0"></progress>
+  <span id="runs"></span></span>
+  <span class="grow"></span>
+  <button data-act="show-warnings" title="Problems"><i class="bi bi-exclamation-triangle"></i><span id="problem-count">0</span></button>
+</footer>
+
+<dialog id="model-pane"><form method="dialog">
+  <h3>Model</h3>
+  <div id="models" class="model-list" role="listbox" tabindex="0" aria-label="Model"></div>
+  <label class="spread">n posterior draws <input id="ns" type="number" value="3000" min="100" max="20000" step="100"></label>
+  <div class="buttons"><button class="primary">Done</button></div>
+</form></dialog>
+<dialog id="export-pane"></dialog>
+<dialog id="about-pane"><form method="dialog">
+  <h3>stixa <span id="about-version"></span></h3>
+  <p>The demo project's transmission spectra are from:</p>
+  <ul class="cites">
+    <li>GJ 3470 b: Benneke et al. 2019, Nature Astronomy 3, 813</li>
+    <li>HAT-P-11 b: Chachan et al. 2019, AJ 158, 244</li>
+    <li>HAT-P-12 b: Sing et al. 2016, Nature 529, 59; G141 from Line et al. 2013, ApJ 778, 183</li>
+    <li>HAT-P-18 b: Tsiaras et al. 2018, AJ 155, 156</li>
+    <li>HAT-P-26 b: Wakeford et al. 2017, Science 356, 628</li>
+    <li>HD 3167 c: Guilluy et al. 2021, AJ 161, 19</li>
+    <li>TOI-270 d: Mikal-Evans et al. 2023, AJ 165, 84</li>
+    <li>WASP-107 b: G102 from Spake et al. 2018, Nature 557, 68; G141 from Kreidberg et al. 2018, ApJ 858, L6</li>
+  </ul>
+  <p>Stellar radii and planet masses: Ariel Mission Candidate Sample, Edwards &amp; Tinetti 2022, AJ 164, 15.</p>
+  <p class="muted">Privacy: stixa remembers in your browser that you have seen the tutorial, and nothing else; it is never sent anywhere.
+    Your spectra and retrievals stay on your computer. The page loads its libraries from the jsDelivr CDN, which sees your IP address.</p>
+  <div class="buttons"><button class="primary">Close</button></div>
+</form></dialog>
+<div id="ctx" class="menu" hidden style="position: fixed"></div>
+<div id="tour" hidden>
+  <svg><polygon id="tour-wedge"/></svg>
+  <div id="tour-hl"></div>
+  <div id="tour-drop" hidden></div>
+  <div id="tour-box"><p id="tour-text"></p>
+    <div id="tour-exits" hidden><button type="button" class="tour-stay">Exit, go to the demo study</button><button type="button" class="tour-blank">Exit, start a new blank study</button></div>
+    <div id="tour-nav"><span id="tour-count"></span></div>
+  </div>
+</div>
+<input type="file" id="picker" multiple hidden>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const icon = name => el("i", { className: `bi bi-${name}` });
+const base = name => name.replace(/\.(csv|dat)$/i, "");  // only the file type: TOI-270.01 and TOI-270.02 stay apart
+
+// ---- state ----------------------------------------------------------------
+// folder (= one observation, usually one planet): {id, name, rs, mp, source, sysName, entries: [entry], open, run}
+// entry (one file): {id, name, folder, spectrum, error}   (spectrum null when the file can't be read)
+// run: {x, n, summary, status, error, version, queued}: one retrieval per folder, of all its spectra together.
+// Files have none of their own (10+ files in one observation would mean 10+ retrievals): a file to retrieve alone goes in a folder of its own.
+let folders = [], nextId = 1, ns = 3000;
+let popMeta = new Map();  // imported population rows: lower-case name -> {rs, mp}
+// nothing is saved: ask before a refresh or close throws the study away
+addEventListener("beforeunload", e => { if (folders.length) e.preventDefault(); });
+const newRun = () => ({ x: null, n: 0, summary: null, status: "", error: false, version: 0, queued: false });
+const isFolder = t => !!t.entries;
+const folderOf = t => isFolder(t) ? t : t.folder;
+const readable = f => f.entries.filter(e => e.spectrum);
+const spectraOf = t => isFolder(t) ? readable(t).map(e => e.spectrum) : t.spectrum ? [t.spectrum] : [];
+const titleOf = t => t.sysOf ? `${t.sysOf.name} / system parameters` : isFolder(t) ? t.name : `${t.folder.name} / ${t.name}`;
+// tree keys: f<id> folder, e<id> file, s<id> a folder's system parameters
+const keyOf = t => t.sysOf ? "s" + t.sysOf.id : isFolder(t) ? "f" + t.id : "e" + t.id;
+function fromKey(k) {
+  const id = +k.slice(1);
+  if (k[0] === "e") return folders.flatMap(f => f.entries).find(e => e.id === id);
+  const f = folders.find(f => f.id === id);
+  return k[0] === "s" ? f?.sys : f;
+}
+// population analysis plots: y against x (indices into VARS; one of them NONE = the other on its own); one point per folder
+const NONE = -1;
+// get: [16, 50, 84] % for the scatter plots; draws: the values the histogram pools
+const VARS = [...LABELS.map((l, d) => ({ label: l, get: f => f.run.summary?.[d],
+                draws: f => { const { x, n } = f.run; if (!x) return null; const v = new Float64Array(n); for (let k = 0; k < n; k++) v[k] = x[k * D + d]; return v; } })),
+              { label: "log R* [Rsun]", get: f => f.rs > 0 ? Array(3).fill(Math.log10(f.rs)) : null, draws: f => f.rs > 0 ? [Math.log10(f.rs)] : null },
+              { label: "log Mp [MJup]", get: f => f.mp > 0 ? Array(3).fill(Math.log10(f.mp)) : null, draws: f => f.mp > 0 ? [Math.log10(f.mp)] : null }];
+
+if (matchMedia("(max-width: 799px)").matches) $("small").hidden = false;
+// the status bar: the model's download, then the retrievals running, as a progress bar
+let model = { progress: 0, ready: false, error: "" };
+// the Model pane's list: click or arrow keys to choose; closing the pane on another seed loads it and re-runs every retrieval
+const MODELS = ["seed 1", "seed 2", "seed 3"];  // encoder{k}.onnx, sampler{k}.onnx from export.py
+let chosenModel = 0, loadedModel = 0;
+function renderModels() {
+  $("models").replaceChildren(...MODELS.map((m, i) => el("div", { role: "option", ariaSelected: String(i === chosenModel), textContent: m,
+    onclick: () => { chosenModel = i; renderModels(); } })));
+}
+$("models").onkeydown = e => {
+  const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!d) return;
+  e.preventDefault(); chosenModel = Math.max(0, Math.min(MODELS.length - 1, chosenModel + d)); renderModels();
+  $("models").children[chosenModel].scrollIntoView({ block: "nearest" });
+};
+renderModels();
+// Enter in a dialog's field commits the value (its change event) instead of submitting the form, which closes the dialog
+// (on the document, so dialogs built later, like Export, are covered too)
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.closest("dialog")) { e.preventDefault(); e.target.blur(); } });
+// each load reports to its own state object, so a load replaced mid-download can't mark the new one ready
+function useModel(k) {
+  const s = model = { progress: 0, ready: false, error: "" };
+  return loadModel("", f => { s.progress = f; showRuns(); }, k)
+    .then(m => { s.ready = true; showRuns(); return m; }, e => { s.error = e.message; showRuns(); throw e; });
+}
+let modelReady = useModel(0);
+modelReady.catch(() => {});  // shown in the status bar; a later switch replaces it
+$("model-pane").addEventListener("close", () => {
+  if (chosenModel === loadedModel) return;
+  loadedModel = chosenModel;
+  modelReady = useModel(chosenModel);
+  modelReady.catch(() => {});
+  folders.forEach(schedule);  // new versions: runs on the old seed are dropped, and each waits for the new one
+});
+
+// ---- problems (warnings): a dockable panel, most severe first; the status bar counts them ----
+let warnings = [], warnEl = null;
+function warn(severity, text) {
+  warnings.push({ severity, text });
+  warnings.sort((a, b) => b.severity - a.severity);  // stable: ties keep their order
+  renderWarnings();
+  if (dock) showPanel("warnings");
+}
+function renderWarnings() {
+  $("problem-count").textContent = warnings.length;
+  if (!warnEl) return;
+  warnEl.replaceChildren(!warnings.length ? el("p", { className: "muted", textContent: "No problems." }) : el("div", {},
+    el("p", {}, el("button", { textContent: "Clear", onclick: () => { warnings = []; renderWarnings(); } })),
+    el("ul", { className: "problems" }, ...warnings.map(w => el("li", { className: "bad" },
+      icon(w.severity === 2 ? "x-circle" : "exclamation-triangle"), ` ${w.text}`)))));
+}
+
+// ---- reading files ---------------------------------------------------------
+// one file -> {name, planet, spectrum, system: {rs, mp}, error, severity}
+//   .csv / .dat: a spectrum (system parameters may sit in its # header), or a file of system parameters only
+//   or a population table: name, R*, Mp on each row, for many planets
+// (only .csv and .dat open; .h5 is for export only)
+const H5WASM = "https://cdn.jsdelivr.net/npm/h5wasm@0.11.1/dist/esm/hdf5_hl.js";
+const planetOf = name => base(name).split("_")[0];  // HAT-P-11b_C19.dat -> HAT-P-11b
+
+async function readFile(f) {
+  const item = { name: f.name, planet: planetOf(f.name), spectrum: null, system: {}, error: null };
+  try {
+    if (/\.(csv|dat)$/i.test(f.name)) {
+      const text = await f.text(), sys = parseSystem(text);
+      item.text = text;  // shown as is in the file tab, so people see what an input file looks like
+      try { item.spectrum = parseSpectrum(text); }
+      catch (e) {
+        const rows = populationRows(text);
+        if (rows.length > 1) return Object.assign(item, { population: rows });  // a table of many planets, not one
+        if (!(sys.rs || sys.mp)) Object.assign(item, { error: "no spectrum found: " + e.message, severity: 1 });
+      }
+      item.system = { rs: sys.rs, mp: sys.mp };
+      if (sys.planet) item.planet = sys.planet;
+    } else Object.assign(item, { error: "not a .csv or .dat file", severity: 2 });
+  } catch (e) { Object.assign(item, { error: "could not read: " + e.message, severity: 2 }); }
+  if (item.error) warn(item.severity, `${f.name}: ${item.error}`);
+  return item;
+}
+
+// population table rows: [name, R* [Rsun], Mp [MJup]] (name = folder or file name, not a number), one planet a row.
+// Columns by a header row naming them (name, star_radius_rsun, planet_mass_mjup, in any order), else name, R*, Mp
+// and exactly three fields; a line with a comma, semicolon or tab splits on that (names may hold spaces), else on spaces.
+function populationRows(text) {
+  const lines = text.split(/\r?\n/).map(l => l.replace(/^\s*#/, "").trim()).filter(Boolean)
+    .map(l => /[,;\t]/.test(l) ? l.split(/\s*[,;\t]\s*/) : l.split(/\s+/));
+  const head = lines.find(t => t.filter(systemKey).length >= 2);
+  const col = head ? ["planet", "rs", "mp"].map(k => head.findIndex(n => systemKey(n) === k)) : [0, 1, 2];
+  if (col.includes(-1)) return [];
+  return lines.filter(t => t !== head && t.length === (head ? head.length : 3)).map(t => col.map(i => t[i]))
+    .filter(([n, rs, mp]) => n && !isFinite(+n) && +rs > 0 && +mp > 0);
+}
+
+function applyPopulation(f) {  // system parameters from the population table, by folder or file name
+  const m = [f.name, ...f.entries.map(e => e.name)].map(n => popMeta.get(base(n).toLowerCase())).find(Boolean);
+  if (m) setSystem(f, m, "population table");
+}
+
+// set R* and/or Mp of a folder; a different value from another file replaces the old one, with a warning
+function setSystem(f, { rs, mp }, source) {
+  let moved = false;
+  for (const [k, v] of [["rs", rs], ["mp", mp]]) {
+    if (!(v > 0) || v === f[k]) continue;
+    if (f[k] > 0) warn(1, `${f.name}: ${k === "rs" ? "R*" : "Mp"} ${f[k]} replaced by ${v} from ${source}`);
+    f[k] = v; moved = true;
+  }
+  if (moved) { f.source = source; schedule(f); }
+}
+
+// ---- the study: folders and their files ----
+function findFolder(name) {
+  let f = folders.find(q => q.name.toLowerCase() === name.toLowerCase());
+  if (!f) {
+    f = { id: nextId++, name, rs: null, mp: null, source: "", sysName: "", entries: [], open: false, run: newRun() };
+    f.sys = { sysOf: f };  // the system parameters, as something the tree and tabs can point at
+    folders.push(f); applyPopulation(f);
+  }
+  return f;
+}
+
+// files dropped or picked: into a folder, or the population (folder from the file's planet)
+async function importFiles(files, into = null) {
+  const items = await Promise.all(files.map(readFile));
+  for (const it of items.filter(it => it.population)) {  // tables first: they apply to the folders already there, and (below) to those this drop fills
+    for (const t of it.population) popMeta.set(base(t[0]).toLowerCase(), { rs: +t[1], mp: +t[2] });
+    folders.forEach(applyPopulation);
+  }
+  const touched = new Set();
+  for (const it of items.filter(it => !it.population)) {
+    if (it.severity === 2) continue;  // refused or unreadable: the warning only, nothing in the tree
+    const f = into ?? findFolder(it.planet);
+    if (!it.spectrum && !it.error) f.sysName = it.name;  // a system-parameters file: it becomes the folder's system item
+    setSystem(f, it.system, it.name);
+    if (!it.spectrum && !it.error) continue;
+    const same = f.entries.find(x => x.name.toLowerCase() === it.name.toLowerCase());  // imported again: replaces it, never a second copy
+    if (same) { Object.assign(same, { spectrum: it.spectrum, text: it.text, error: it.error }); warn(1, `${f.name}: ${it.name} replaced by the new import`); changed(same); }
+    else f.entries.push({ id: nextId++, name: it.name, folder: f, spectrum: it.spectrum, text: it.text, error: it.error });
+    touched.add(f);
+  }
+  touched.forEach(f => f.rs > 0 && f.mp > 0 || applyPopulation(f));  // a table keyed by file name matches only once the files are in
+  touched.forEach(schedule);
+  renderTree();
+}
+
+function removeEntry(e) {
+  const f = e.folder;
+  f.entries = f.entries.filter(x => x !== e);
+  closeViewsOf(e);
+  schedule(f); renderTree();
+}
+
+function removeFolder(f) {
+  [...f.entries].forEach(removeEntry);
+  f.run.version++;
+  [f, f.sys].forEach(closeViewsOf);
+  folders = folders.filter(q => q !== f);
+  renderTree(); renderResults();
+}
+
+// remove from the tree, with undo (the files come back; their tabs stay closed)
+function removeItem(t) {
+  if (t.sysOf) return;
+  if (isFolder(t)) undoable(`remove ${t.name}`, () => {
+    const i = folders.indexOf(t), entries = [...t.entries]; removeFolder(t);
+    return () => { t.entries = entries; folders.splice(i, 0, t); schedule(t); renderTree(); };
+  });
+  else undoable(`remove ${t.name}`, () => {
+    const f = t.folder, i = f.entries.indexOf(t); removeEntry(t);
+    return () => { f.entries.splice(i, 0, t); t.folder = f; schedule(f); renderTree(); };
+  });
+}
+
+// a copy just below the original, with undo: a folder with copies of its files (its own retrieval), or a file in the same folder
+const copyName = (name, taken, ext = "") => {
+  for (let k = 1; ; k++) { const n = `${name} copy${k > 1 ? " " + k : ""}${ext}`; if (!taken.some(t => t.toLowerCase() === n.toLowerCase())) return n; }
+};
+function duplicateItem(t) {
+  if (t.sysOf) return;
+  if (isFolder(t)) undoable(`duplicate ${t.name}`, () => {
+    const f = { ...t, id: nextId++, name: copyName(t.name, folders.map(q => q.name)), open: true, run: newRun() };
+    f.sys = { sysOf: f };
+    f.entries = t.entries.map(e => ({ ...e, id: nextId++, folder: f }));
+    folders.splice(folders.indexOf(t) + 1, 0, f);
+    schedule(f); renderTree(); renderResults();
+    return () => removeFolder(f);
+  });
+  else undoable(`duplicate ${t.name}`, () => {
+    const f = t.folder, b = base(t.name), e = { ...t, id: nextId++, name: copyName(b, f.entries.map(x => x.name), t.name.slice(b.length)) };
+    f.entries.splice(f.entries.indexOf(t) + 1, 0, e);
+    schedule(f); renderTree();
+    return () => removeEntry(e);
+  });
+}
+
+// a file dragged onto another folder, with undo
+function moveItem(e, into) {
+  const from = e.folder, i = from.entries.indexOf(e);
+  if (from === into || !isFolder(into)) return;
+  if (into.entries.some(x => x.name.toLowerCase() === e.name.toLowerCase())) return warn(1, `${into.name} already has ${e.name}`);
+  undoable(`move ${e.name}`, () => {
+    from.entries = from.entries.filter(x => x !== e); into.entries.push(e); e.folder = into;
+    schedule(from); schedule(into); renderTree();
+    return () => { into.entries = into.entries.filter(x => x !== e); from.entries.splice(i, 0, e); e.folder = from; schedule(from); schedule(into); renderTree(); };
+  });
+}
+
+function rename(f, name) {
+  if (!name || name === f.name) return;
+  const old = f.name, set = n => { f.name = n; renderTree(); refreshTabs(); renderResults(); };
+  undoable(`rename ${old}`, () => { set(name); return () => set(old); });
+}
+
+document.addEventListener("dragover", e => e.preventDefault());  // a stray drop must not open the file in the tab
+document.addEventListener("drop", e => e.preventDefault());
+
+// ---- the explorer: one folder per observation, its files and its system parameters inside ----
+// a tree view (wunderbaum, set up by the module at the end) drawn from `folders`; click previews, double-click pins
+let tree = null;
+function statusOf(t) {
+  if (t.sysOf) { const f = t.sysOf; return f.rs > 0 && f.mp > 0 ? { text: "" } : { text: "missing", bad: true }; }
+  if (!isFolder(t)) return t.error ? { text: "unreadable", bad: true } : { text: "" };
+  return { text: t.run.status, bad: t.run.error };
+}
+function treeSource() {
+  return folders.map(f => ({
+    key: keyOf(f), title: f.name, type: "folder", expanded: f.open, children: [
+      ...f.entries.map(e => ({ key: keyOf(e), title: e.name, type: "file" })),
+      { key: keyOf(f.sys), title: f.sysName || "system parameters", type: "system" }] }));
+}
+function renderTree() {
+  if (!tree) return;
+  tree.visit(n => { const f = n.type === "folder" && fromKey(n.key); if (f) f.open = n.expanded; });  // keep what the user folded
+  const active = tree.getActiveNode()?.key;
+  tree.load(treeSource()).then(() => active && tree.findKey(active)?.setActive(true, { noEvents: true }));
+}
+// called from the tree's render hook: status text after the title, red for problems, file icons in spectrum colours
+function decorate(node, row) {
+  const t = fromKey(node.key); if (!t) return;
+  const s = statusOf(t), title = row.querySelector(".wb-title");
+  let span = row.querySelector(".wb-status");
+  if (!span) { span = el("span", { className: "wb-status" }); title.after(span); }
+  span.textContent = s.text ?? "";
+  row.classList.toggle("wb-bad", !!s.bad);
+  if (!isFolder(t) && !t.sysOf) {
+    const good = readable(t.folder), g = good.indexOf(t), i = row.querySelector(".wb-icon");
+    if (i) i.style.color = g >= 0 ? spectrumColour(g, good.length) : "";
+  }
+}
+const updateNode = t => tree?.findKey(keyOf(t))?.update();
+
+// a right-click menu for tree items (and Delete, F2, Enter from the keyboard)
+function contextMenu(ev, t) {
+  ev.preventDefault();
+  const item = (text, act, disabled = false) => el("button", { textContent: text, disabled, onclick: () => { hideMenu(); act(); } });
+  $("ctx").replaceChildren(
+    item("Open", () => pinView(t)),
+    item("Open to the side", () => openView(t, { position: sidePosition() })),
+    el("hr"),
+    item("Duplicate", () => duplicateItem(t), !!t.sysOf),
+    item("Rename", () => tree.findKey(keyOf(t))?.startEditTitle(), !isFolder(t)),
+    item("Remove", () => removeItem(t), !!t.sysOf));
+  const m = $("ctx");
+  m.hidden = false;
+  const { width, height } = m.getBoundingClientRect();  // keep it in the window: open upwards near the bottom, pull in from the right
+  m.style.left = Math.max(0, Math.min(ev.clientX, innerWidth - width - 2)) + "px";
+  m.style.top = Math.max(0, ev.clientY + height > innerHeight ? ev.clientY - height : ev.clientY) + "px";
+}
+const hideMenu = () => { $("ctx").hidden = true; };
+
+// files from the computer dropped on the explorer outside any item: import them
+$("sidebar").addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) $("sidebar").classList.add("drop"); });
+$("sidebar").addEventListener("dragleave", e => { if (!$("sidebar").contains(e.relatedTarget)) $("sidebar").classList.remove("drop"); });
+for (const type of ["drop", "dragend"]) addEventListener(type, () => $("sidebar").classList.remove("drop"), true);  // wherever it lands
+$("sidebar").addEventListener("drop", e => {
+  if (!e.handledByTree && e.dataTransfer.files.length) importFiles([...e.dataTransfer.files]);
+});
+
+// the sash between the explorer and the docking area
+$("sash").onpointerdown = e => {
+  $("sash").setPointerCapture(e.pointerId); $("sash").classList.add("drag");
+  $("sash").onpointermove = m => { $("sidebar").style.width = Math.max(170, m.clientX) + "px"; };
+  $("sash").onpointerup = () => { $("sash").onpointermove = null; $("sash").classList.remove("drag"); };
+};
+
+// ---- live retrievals: any change re-queues what it touches; runs go one at a time ----
+let queue = Promise.resolve(), pending = 0, batch = 0, batchDone = 0;  // batch: runs queued since the queue was last empty
+const runnable = f => folders.includes(f) && readable(f).length > 0 && f.rs > 0 && f.mp > 0;
+function schedule(f) {  // f changed: (re)run its retrieval
+  const r = f.run;
+  r.version++; r.error = false;
+  if (!readable(f).length) { r.x = r.summary = null; r.status = f.entries.length ? "no readable spectra" : "empty"; r.error = f.entries.length > 0; }
+  else if (!(f.rs > 0 && f.mp > 0)) { r.x = r.summary = null; r.status = "needs R* and Mp"; }
+  else {
+    r.status = r.x ? "updating" : "queued";
+    if (!r.queued) {  // already waiting: it runs on the folder as it is when its turn comes
+      if (!pending) batch = batchDone = 0;
+      r.queued = true; pending++; batch++;
+      queue = queue.then(() => run(f)).finally(() => { pending--; batchDone++; showRuns(); });
+    }
+  }
+  changed(f); showRuns();
+}
+function showRuns() {
+  const loading = !model.ready && !model.error, running = model.ready && pending > 0;
+  $("engine").textContent = model.error ? "model failed to load: " + model.error : loading ? "loading model" : running ? "retrieving" : "model ready";
+  $("bar").hidden = !loading && !running;
+  $("bar").value = loading ? model.progress : batch ? batchDone / batch : 0;  // batch is 0 before the first run: 0/0 would throw
+  $("bar").title = loading ? `${Math.round(100 * model.progress)} %` : `${batchDone} of ${batch}`;
+  $("runs").textContent = running ? `${batchDone} of ${batch}` : loading ? "" : `${folders.length} observations`;
+}
+
+async function run(f) {
+  const r = f.run;
+  r.queued = false;
+  if (!runnable(f)) return;  // removed, emptied or missing R*/Mp since it was queued
+  const v = r.version;
+  try {
+    const model = await modelReady;
+    if (v !== r.version || !runnable(f)) return;  // changed while the model loaded: schedule() has set its state
+    r.status = r.x ? "updating" : "running"; changed(f);
+    const x = await retrieve(model, spectraOf(f), f.rs, f.mp, ns);
+    if (v !== r.version) return;  // changed while running: schedule() has queued it again
+    Object.assign(r, { x, n: ns, summary: summarise(x, ns), status: "" });
+  } catch (e) { if (v === r.version) Object.assign(r, { x: null, summary: null, status: "failed: " + e.message, error: true }); }
+  changed(f);
+}
+
+// a run moved on: refresh what shows it (its tree items, its tabs, the population), without rebuilding the tree
+function changed(t) {
+  const f = folderOf(t);
+  [t, f, f.sys].forEach(updateNode);
+  for (const v of views.values()) if (v.target === t || v.target === f || v.target === f.sys) renderView(v);
+  renderResults();
+}
+
+$("ns").onchange = () => { ns = Math.min(20000, Math.max(100, Math.round(+$("ns").value) || 3000)); $("ns").value = ns; folders.forEach(schedule); };
+
+// ---- tabs: dockable panels (dockview, set up by the module at the end) ----
+// A view is one tab: a spectrum (a file's, or a folder's files together), the files' raw text, a posterior
+// (a folder's retrieval: corner plot of the chosen parameters), a folder's system parameters (table), or a population plot (one variable against another over every observation,
+// or one variable's histogram). Plots are drawn to fill their tab (no scrolling: a bigger tab gives a bigger plot);
+// tables scroll. A click in the explorer opens a file's spectrum, a folder's spectra or the system parameters in
+// the preview: the one unpinned tab, reused by the next click; pin it (double-click, the pin on its tab, or opening
+// it from the menu) to keep it. A tab's "open" buttons open another view of it as a new tab beside it in the same
+// pane; Plot adds a population plot.
+let dock = null, preview = null, pendingView = null;
+const views = new Map();  // panel id -> {id, kind, target, an (population: axes), dims (posterior), temporary, panel, element}
+const kindFor = t => t.sysOf ? "system" : "spectrum";  // a folder: its files' spectra together
+const viewsOf = (t, kind) => [...views.values()].filter(v => v.target === t && (!kind || v.kind === kind));
+const popTitle = an => an.x === NONE && an.y === NONE ? "new plot" : an.x === NONE || an.y === NONE ? VARS[an.x === NONE ? an.y : an.x].label
+  : `${VARS[an.y].label} vs ${VARS[an.x].label}`;
+const viewTitle = v => v.kind === "population" ? popTitle(v.an) : v.kind === "system" ? `${v.target.sysOf.name}: system`
+  : v.kind === "spectrum" && !isFolder(v.target) ? v.target.name : `${v.target.name}: ${v.kind}`;
+const viewLongTitle = v => v.kind === "population" ? `population: ${popTitle(v.an)}`
+  : v.target.folder ? `${v.target.folder.name} / ${viewTitle(v)}` : viewTitle(v);
+let nextView = 1;
+
+// where a new tab goes: with tabs of its sort (population plots with population plots, the rest with the rest)
+function positionFor(kind) {
+  const mine = v => (v.kind === "population") === (kind === "population");
+  const g = dock.activeGroup;
+  if (g && g.panels.some(p => views.has(p.id) && mine(views.get(p.id)))) return { referenceGroup: g };
+  const same = [...views.values()].find(mine), other = [...views.values()].find(v => !mine(v));
+  if (same) return { referenceGroup: same.panel.group };
+  if (other) return { direction: kind === "population" ? "right" : "left" };  // a full-height column beside the rest
+}
+const sidePosition = () => { const g = dock.activeGroup ?? views.values().next().value?.panel.group; return g ? { referenceGroup: g, direction: "right" } : undefined; };
+
+function openView(target, { kind = kindFor(target), an, dims, temporary = false, position, initialHeight } = {}) {
+  const id = "v" + nextView++;
+  pendingView = { kind, target, an, dims: dims ?? LABELS.map((_, d) => d), temporary };
+  dock.addPanel({ id, component: "view", tabComponent: "tab", title: viewTitle(pendingView), position: position ?? positionFor(kind), initialHeight });
+  const v = views.get(id);
+  if (temporary) preview = v;
+  return v;
+}
+
+function viewComponent(id) {  // dockview content for a view panel
+  const v = { ...pendingView, element: el("div", { className: "panel" }) };
+  return {
+    element: v.element,
+    init: p => { v.id = p.api.id; v.panel = p.api; views.set(v.id, v); renderView(v); },
+    dispose: () => { views.delete(v.id); if (preview === v) preview = null; v.element.querySelectorAll(".plot").forEach(p => fit.unobserve(p)); },
+  };
+}
+
+function tabComponent() {  // the tab: title, pin, close; double-click pins
+  const title = el("span", { className: "title" }), pin = el("button", { className: "pin" }, icon("pin-angle-fill")), close = el("button", { title: "Close" }, icon("x-lg"));
+  const element = el("div", { className: "tab" }, title, pin, close);
+  let id;
+  const v = () => views.get(id);
+  for (const b of [pin, close]) b.onpointerdown = e => e.stopPropagation();  // a button press is not the start of a tab drag
+  pin.onclick = e => { e.stopPropagation(); setPinned(v(), v().temporary); };
+  close.onclick = e => { e.stopPropagation(); v()?.panel.close(); };
+  element.ondblclick = () => v() && setPinned(v(), true);
+  return {
+    element,
+    init: p => { id = p.api.id; element.update = () => { const w = v(); if (!w) return;
+      title.textContent = viewTitle(w); title.title = viewLongTitle(w); title.classList.toggle("preview", w.temporary);
+      pin.hidden = w.kind === "population";  // population plots are never previews
+      pin.classList.toggle("off", w.temporary); pin.title = w.temporary ? "Pin (keep this tab open)" : "Unpin"; };
+      tabEls.set(id, element); element.update(); },
+    dispose: () => tabEls.delete(id),
+  };
+}
+const tabEls = new Map();
+
+function renderView(v) {
+  if (!v.panel) return;
+  const body = v.element, top = body.scrollTop;
+  tabEls.get(v.id)?.update();
+  if (v.panel.title !== viewTitle(v)) v.panel.setTitle(viewTitle(v));
+  body.classList.toggle("fit", v.kind !== "file" && v.kind !== "system");  // plots fill the tab; text and tables scroll
+  body.querySelectorAll(".plot").forEach(p => fit.unobserve(p));
+  const content = viewContent(v);  // a plot brings its Save PDF / Save CSV buttons, shown in the bar
+  const bar = viewBar(v), saves = content.flatMap(c => c.saves ?? []);
+  body.replaceChildren(el("div", { className: "panel-bar" },
+    el("div", { className: "bar-top" }, el("span", { className: "bar-title" }, ...bar.title), ...(bar.actions ?? []),
+      ...(saves.length ? [el("span", { className: "seg" }, ...saves)] : [])),  // Save PDF, Save CSV: one block
+    ...(bar.controls?.length ? [el("div", { className: "bar-controls" }, ...bar.controls)] : [])), ...content);
+  body.scrollTop = top;
+}
+
+// the strip above a tab's content: a title row, its buttons on the right (wrapping, still on the right, when
+// narrow), and below it, left-aligned, the tab's dropdowns
+function viewBar(v) {
+  const t = v.target;
+  if (v.kind === "population") {
+    const an = v.an, joint = an.x !== NONE && an.y !== NONE && an.x < D && an.y < D, set = (k, val) => { an[k] = val; renderView(v); };
+    return { title: [el("span", { className: "crumb", textContent: "Population" }), el("span", { className: "muted", textContent: `${folders.filter(f => f.run.summary).length} of ${folders.length} observations` })],
+      controls: [varSelect(an.y, true, val => set("y", val)), "against", varSelect(an.x, true, val => set("x", val)),
+        joint ? el("label", {}, el("input", { type: "checkbox", checked: !!an.contours, onchange: e => set("contours", e.target.checked) }), " contours") : "",
+        (an.x === NONE) !== (an.y === NONE) ? el("label", { style: "margin-left: auto" }, "bins ", el("input", { type: "number", min: 1, max: 500, step: 1, placeholder: "auto", value: an.bins ?? "",
+          style: "width: 5em", title: "number of bins; empty: chosen from the data", onchange: e => set("bins", e.target.value ? Math.min(500, Math.max(1, Math.round(+e.target.value))) : undefined) })) : ""] };
+  }
+  const crumb = el("span", { className: "crumb", textContent: titleOf(t) });
+  if (v.kind === "system") return { title: [crumb] };
+  const f = folderOf(t), status = el("span", { className: f.run.error ? "bad" : "muted", textContent: f.run.status });
+  // the other views of this item (a file's posterior is its folder's; only a single file has a file view), each opened as a new tab in this pane
+  const others = ["spectrum", "file", "posterior"].filter(k => k !== v.kind && (k !== "file" || !isFolder(t)));
+  const open = el("span", { className: "seg" }, ...others.map(k => el("button", { textContent: k === "spectrum" ? "spectra" : k, title: `Open the ${k} as a new tab`,
+    onclick: () => openHere(v, k === "posterior" ? f : t, k) })));
+  return { title: [crumb, ...(v.kind === "posterior" ? [status] : [])],
+    actions: [el("span", { className: "muted" }, "open ", open)],  // (one item, so the label wraps with its buttons)
+    controls: v.kind === "posterior" ? [parameterPicker(v)] : [] };
+}
+
+// the smallest a plot stays readable at, in CSS px of plot area: below it the plot is hidden ("expand to view plot")
+const PLOT_MIN = [300, 150];
+const cornerMin = n => { const side = 40 * Math.max(1, n) + 6 * (Math.max(1, n) - 1); return [70 + side, 85 + side]; };  // 40 px panels, 6 px gaps
+
+// bring an open tab forward and flash its pane, so a click on something already open still visibly does something
+function flashTab(api) { api.setActive(); const g = api.group.element; g.classList.remove("flash"); void g.offsetWidth; g.classList.add("flash"); }
+
+// another view of an item: the tab it already has (brought forward, its pane flashed so it can be found), else a new tab in v's pane
+function openHere(v, t, kind) {
+  const have = viewsOf(t, kind)[0];
+  if (have) return flashTab(have.panel);
+  openView(t, { kind, position: { referenceGroup: v.panel.group } });
+}
+
+// which parameters the corner plot shows: a list that drops down from one button, so it takes no room
+function parameterPicker(v) {
+  const box = el("details", { className: "pick", open: !!v.pickOpen, ontoggle: e => { v.pickOpen = e.target.open; } },
+    el("summary", { textContent: `parameters (${v.dims.length} of ${D})` }),
+    el("div", { className: "pick-list" }, ...LABELS.map((l, d) => el("label", {},
+      el("input", { type: "checkbox", checked: v.dims.includes(d), onchange: e => {
+        v.dims = e.target.checked ? [...v.dims, d].sort((a, b) => a - b) : v.dims.filter(x => x !== d); renderView(v); } }), " ", l))));
+  return box;
+}
+
+function viewContent(v) {
+  const t = v.target;
+  if (v.kind === "population") return populationContent(v.an);
+  if (v.kind === "system") return [systemTable(t.sysOf)];
+  if (v.kind === "posterior") return [posteriorOf(t, v)];
+  if (v.kind === "file") return [el("pre", { className: "raw", textContent: t.text ?? "" })];  // the file exactly as imported
+  const entries = isFolder(t) ? readable(t) : t.spectrum ? [t] : [];
+  if (!entries.length) return [el("p", { className: "bad", textContent: t.error ? `${t.name}: ${t.error}` : "(no readable spectra)" })];
+  const all = readable(folderOf(t));  // colours as in the folder; the plot is never taller than half its width
+  return [graph((w, h) => plotSpectra(entries.map(e => e.spectrum), w ?? 640, Math.min(h ?? 280, (w ?? 640) / 2)), `spectra of ${titleOf(t)}`, `${titleOf(t)}_spectra`, () => spectraCsv(entries), PLOT_MIN),
+    el("div", { className: "legend-row" }, ...entries.map(e => el("span", {},
+      el("span", { className: "swatch", style: `background: ${spectrumColour(entries.length === 1 ? 0 : all.indexOf(e), entries.length === 1 ? 1 : all.length)}` }),
+      `${e.name} (${e.spectrum.wl.length} bins)`)))];
+}
+function refreshTabs() { views.forEach(renderView); }
+
+function setPinned(v, on) {
+  if (!v || v.kind === "population") return;
+  if (on) { if (preview === v) preview = null; }
+  else { if (preview && preview !== v) preview.panel.close(); preview = v; }
+  v.temporary = !on;
+  renderView(v);
+}
+
+// a click in the explorer: show it in the preview tab (reused in place), unless it already has a pinned tab
+function showPreview(t) {
+  const kind = kindFor(t), pinned = viewsOf(t, kind).find(v => !v.temporary);
+  if (pinned) return flashTab(pinned.panel);
+  if (preview?.target === t && preview.kind === kind && dock.getPanel(preview.id)) return flashTab(preview.panel);
+  if (preview && dock.getPanel(preview.id)) {
+    Object.assign(preview, { target: t, kind }); renderView(preview); preview.panel.setActive(); return;
+  }
+  openView(t, { temporary: true });
+}
+function pinView(t, kind = kindFor(t)) {  // a double-click, Enter or Open: keep it
+  if (preview?.target === t && preview.kind === kind) { const v = preview; setPinned(v, true); return flashTab(v.panel); }
+  const v = viewsOf(t, kind)[0];
+  if (v) { setPinned(v, true); flashTab(v.panel); } else openView(t, { kind });
+}
+
+function closeViewsOf(t) { viewsOf(t).forEach(v => v.panel.close()); }
+
+function showPanel(name) {  // the problems panel: bring back if closed
+  const p = dock.getPanel(name);
+  if (p) return flashTab(p.api);
+  dock.addPanel({ id: name, component: name, title: "Problems", position: { direction: "below" }, initialHeight: 150 });
+}
+
+// a folder's posterior (all its files together): the corner plot of v.dims
+const logoBg = () => el("div", { className: "logo-bg" }, el("img", { src: "logo-background.svg", alt: "", className: "logo" }));  // a plot not there yet
+
+function posteriorOf(t, v) {
+  const meta = window.modelMeta, r = t.run;
+  if (!meta || !r.x && ["", "queued", "running"].includes(r.status)) return logoBg();  // on its way: the status is in the tab's bar
+  if (!r.x) return el("p", { className: "muted", textContent: `(posterior: ${r.status})` });  // won't run: say why
+  if (!v.dims.length) return el("p", { className: "muted", textContent: "(no parameters chosen)" });
+  return graph((w, h) => plotCorner(meta, r.x, r.n, w, h, v.dims), `corner plot of ${titleOf(t)}`, `${titleOf(t)}_posterior`, () => samplesCsv(r.x, r.n, v.dims), cornerMin(v.dims.length), true);
+}
+
+// tables are viewers only: values change by importing files
+const cell = v => el("td", { textContent: v ?? "" });
+
+function systemTable(f) {
+  const row = (text, key) => el("tr", {}, el("th", { textContent: text }), cell(f[key]));
+  return el("div", {}, el("table", {}, row("R* [Rsun]", "rs"), row("Mp [MJup]", "mp")),
+    el("p", { textContent: f.source ? `from ${f.source}` : "" }));
+}
+
+
+// ---- population plots: each its own tab, over every observation ----
+const varSelect = (val, withNone, onchange) => el("select", { onchange: e => onchange?.(+e.target.value) },
+  ...(withNone ? [el("option", { value: NONE, textContent: "none", selected: val === NONE })] : []),
+  ...VARS.map((v, i) => el("option", { value: i, textContent: v.label, selected: i === val })));
+
+function populationContent(an) {
+  if (!window.modelMeta) return [el("p", { className: "muted", textContent: "(loading model)" })];
+  const done = folders.filter(f => f.run.summary);
+  if (!done.length) return [el("p", { className: "muted", textContent: "No results yet: import spectra to see the population." })];
+  if (an.x === NONE && an.y === NONE) return [logoBg()];
+  if (an.x === NONE || an.y === NONE) {  // one variable: its histogram
+    const V = VARS[an.x === NONE ? an.y : an.x];
+    return [graph((w, h) => plotHist(done.map(V.draws).filter(Boolean), V.label, w, h, an.bins), `histogram of ${V.label}`, `population_${V.label}`,
+      () => csv(["observation", V.label], done.flatMap(f => Array.from(V.draws(f) ?? [], v => [f.name, +v.toPrecision(7)]))), PLOT_MIN)];
+  }
+  const joint = an.x < D && an.y < D;  // both retrieved: each planet has a joint posterior to draw
+  const pts = done.map(o => ({ name: o.name, x: VARS[an.x].get(o), y: VARS[an.y].get(o),
+    ...(joint && an.contours ? { xs: VARS[an.x].draws(o), ys: VARS[an.y].draws(o) } : {}) })).filter(p => p.x && p.y);
+  if (!pts.length) return [el("p", { textContent: "(nothing to plot)" })];
+  return [graph((w, h) => plotScatter(pts, VARS[an.x].label, VARS[an.y].label, w, h), `${VARS[an.y].label} against ${VARS[an.x].label}`, `population_${VARS[an.y].label}_vs_${VARS[an.x].label}`,
+    () => csv(["observation", ...[VARS[an.x].label, VARS[an.y].label].flatMap(l => [16, 50, 84].map(p => `${l} p${p}`))], pts.map(p => [p.name, ...p.x, ...p.y].map(v => typeof v === "number" ? +v.toPrecision(6) : v))), PLOT_MIN)];
+}
+function renderResults() { views.forEach(v => v.kind === "population" && renderView(v)); }
+
+// one variable: the posteriors of all observations pooled into one histogram, each observation weighted equally
+// (R* and Mp have no posterior: each observation adds its one value)
+function plotHist(sets, label, W = 640, H = 300, bins) {
+  const L = 60, R = 15, T = 15, B = 45, [c, g] = canvas(W, H);
+  // axis: 0.2-99.8 % of the pooled draws, from every step-th one (sorting all of them on every redraw is slow with many observations)
+  const step = Math.max(1, Math.ceil(sets.reduce((n, s) => n + s.length, 0) / 2e5)), some = [];
+  for (const s of sets) for (let k = 0; k < s.length; k += step) some.push(s[k]);
+  const all = Float64Array.from(some).sort();
+  let lo = quantile(all, 0.002), hi = quantile(all, 0.998);
+  if (!(hi > lo)) { lo -= 0.5; hi += 0.5; }
+  const pad = 0.05 * (hi - lo); lo -= pad; hi += pad;
+  // bins: Freedman-Diaconis on the pooled draws (few observations get few, wide bins; many draws get fine ones)
+  const n = sets.reduce((m, s) => m + s.length, 0), iqr = quantile(all, 0.75) - quantile(all, 0.25);
+  const BINS = bins || Math.min(80, Math.max(5, Math.round((hi - lo) / (2 * iqr / Math.cbrt(n))) || 5));
+  const h = new Float64Array(BINS), bw = (hi - lo) / BINS;
+  for (const s of sets) for (const v of s) {
+    const k = Math.floor((v - lo) / bw);
+    if (k >= 0 && k < BINS) h[k] += 1 / (s.length * sets.length * bw);  // density: integrates to 1 over the population
+  }
+  const top = Math.max(...h) * 1.05, X = v => L + (v - lo) / (hi - lo) * (W - L - R), Y = v => T + (1 - v / top) * (H - T - B);
+  // a step outline: one continuous line over the bin tops, no fill
+  g.strokeStyle = "#333"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(lo), Y(0));
+  h.forEach((v, k) => { g.lineTo(X(lo + k * bw), Y(v)); g.lineTo(X(lo + (k + 1) * bw), Y(v)); });
+  g.lineTo(X(hi), Y(0)); g.stroke(); g.lineWidth = 1;
+  g.strokeStyle = g.fillStyle = "#000"; g.strokeRect(L, T, W - L - R, H - T - B);
+  g.textAlign = "center";
+  for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4; g.fillText(fmt(v), X(v), H - B + 16); }
+  g.fillText(`${label}  (${sets.length} observations)`, L + (W - L - R) / 2, H - 8);
+  g.textAlign = "right"; for (let k = 0; k <= 4; k++) { const v = top * k / 4; g.fillText(fmt(v), L - 6, Y(v) + 4); }
+  g.save(); g.translate(14, T + (H - T - B) / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText("density", 0, 0); g.restore();
+  return c.toDataURL("image/png");
+}
+
+// medians with 16-84 % error bars, one point per observation, labelled
+// (with p.xs, p.ys, the planets' posterior draws: they are pooled, each planet weighted equally, into one contour map
+// (68 and 95 %) under the points, which then lose their error crosses)
+function plotScatter(pts, xl, yl, W = 640, H = 440) {
+  const L = 70, R = 15, T = 15, B = 45, [c, g] = canvas(W, H), NB = 30;
+  for (const p of pts) if (p.xs) for (const k of ["xs", "ys"]) { const v = Float64Array.from(p[k]).sort(); p[k + "Range"] = [quantile(v, 0.02), quantile(v, 0.98)]; }
+  const ends = (p, k) => p[k + "sRange"] ?? [p[k][0], p[k][2]];
+  const range = k => { const lo = Math.min(...pts.map(p => ends(p, k)[0])), hi = Math.max(...pts.map(p => ends(p, k)[1])), pad = 0.08 * (hi - lo || Math.abs(hi) || 1); return [lo - pad, hi + pad]; };
+  const [x0, x1] = range("x"), [y0, y1] = range("y");
+  const X = v => L + (v - x0) / (x1 - x0) * (W - L - R), Y = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
+  g.strokeStyle = g.fillStyle = "#000"; g.strokeRect(L, T, W - L - R, H - T - B);
+  g.textAlign = "center"; g.fillText(xl, L + (W - L - R) / 2, H - 8);
+  for (let k = 0; k <= 4; k++) { const v = x0 + (x1 - x0) * k / 4; g.fillText(fmt(v), X(v), H - B + 16); }
+  g.textAlign = "right"; for (let k = 0; k <= 4; k++) { const v = y0 + (y1 - y0) * k / 4; g.fillText(fmt(v), L - 6, Y(v) + 4); }
+  g.save(); g.translate(14, T + (H - T - B) / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText(yl, 0, 0); g.restore();
+  g.font = "11px sans-serif"; g.textAlign = "left";
+  if (pts.some(p => p.xs)) {
+    const h = new Float64Array(NB * NB), bx = v => Math.floor((v - x0) / (x1 - x0) * NB), by = v => Math.floor((v - y0) / (y1 - y0) * NB);
+    for (const p of pts) if (p.xs) for (let k = 0; k < p.xs.length; k++) { const a = by(p.ys[k]), b = bx(p.xs[k]); if (a >= 0 && a < NB && b >= 0 && b < NB) h[a * NB + b] += 1 / p.xs.length; }
+    g.strokeStyle = "#666"; contours(g, smooth(h, NB, 1.2), NB, L, T, W - L - R, [0.68, 0.95], H - T - B); g.strokeStyle = "#000";
+  }
+  for (const p of pts) {
+    if (!p.xs) { g.beginPath(); g.moveTo(X(p.x[0]), Y(p.y[1])); g.lineTo(X(p.x[2]), Y(p.y[1])); g.moveTo(X(p.x[1]), Y(p.y[0])); g.lineTo(X(p.x[1]), Y(p.y[2])); g.stroke(); }
+    g.beginPath(); g.arc(X(p.x[1]), Y(p.y[1]), 3.5, 0, 2 * Math.PI); g.fill();
+  }
+  // labels, most isolated point first, at most 30 (outliers pick first): the first of 8 spots around the point (corners, then
+  // sides) inside the plot that touches no point and no label already placed; dropped only when all 8 fail
+  const hits = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const P = pts.map(p => ({ text: p.name.slice(0, 22), px: X(p.x[1]), py: Y(p.y[1]) }));
+  const dots = P.map(q => ({ x: q.px - 4, y: q.py - 4, w: 8, h: 8 }));
+  const gap = q => Math.min(...P.map(o => o === q ? Infinity : Math.hypot(o.px - q.px, o.py - q.py)));
+  const placed = [], h = 12;
+  for (const q of P.map(q => [gap(q), q]).sort((a, b) => b[0] - a[0]).slice(0, 30).map(([, q]) => q)) {  // the 30 least crowded only, to keep it quick
+    const w = g.measureText(q.text).width, d = 6;
+    const spots = [[d, -d - h], [-d - w, -d - h], [d, d], [-d - w, d], [d, -h / 2], [-d - w, -h / 2], [-w / 2, -d - h], [-w / 2, d]];
+    const box = spots.map(([dx, dy]) => ({ x: q.px + dx, y: q.py + dy, w, h }))
+      .find(b => b.x >= L && b.x + b.w <= W - R && b.y >= T && b.y + b.h <= H - B && !dots.some(o => hits(b, o)) && !placed.some(o => hits(b, o)));
+    if (box) { placed.push(box); g.fillText(q.text, box.x, box.y + 10); }
+  }
+  return c.toDataURL("image/png");
+}
+
+// ---- undo: changes to the files only (remove, move, rename), never tabs; the last UNDO_STEPS of them ----
+// undoable(what, act): act does the change and returns how to put it back
+const UNDO_STEPS = 16;
+let undoStack = [];
+function undoable(what, act) {
+  undoStack.push({ what, back: act() });
+  if (undoStack.length > UNDO_STEPS) undoStack.shift();
+  showUndo();
+}
+function undo() {
+  const u = undoStack.pop(); if (!u) return;
+  u.back();
+  showUndo(); renderResults();
+}
+function showUndo() { const u = undoStack.at(-1); $("undo").disabled = !u; $("undo").textContent = u ? `Undo ${u.what}` : "Undo"; }
+document.addEventListener("keydown", e => {  // Cmd/Ctrl+Z; in a text box, the browser's own text undo instead
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !e.target.closest?.("input")) { e.preventDefault(); undo(); }
+});
+
+// ---- saving: files, graphs (PDF, CSV) and the export pane ----
+const safe = s => String(s).replace(/[^\w.+-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+function download(blob, name) {
+  const a = el("a", { href: URL.createObjectURL(blob), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const csvCell = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
+const csv = (head, rows) => new Blob([[head, ...rows].map(r => r.map(csvCell).join(",")).join("\n") + "\n"], { type: "text/csv" });
+const samplesCsv = (x, n, dims = LABELS.map((_, d) => d)) => csv(dims.map(d => LABELS[d]), Array.from({ length: n }, (_, k) => dims.map(d => +x[k * D + d].toPrecision(7))));
+const spectraCsv = entries => csv(["file", "wavelength_um", "bin_width_um", "depth", "error"],
+  entries.flatMap(e => e.spectrum.wl.map((w, i) => [e.name, w, e.spectrum.width[i], e.spectrum.depth[i], e.spectrum.sigma[i]])));
+
+// a one-page PDF holding the plot image (the canvases are drawn at twice their size, so it prints sharp),
+// watermarked with the logo (exports only, not the viewer: a reminder that these are ML posteriors);
+// top: the mark top right, a corner plot's empty side, else bottom right
+// shortcut: raster (JPEG) PDF, not vector; draw the plots to SVG instead if vector output is needed
+async function pdfOf(src, top = false) {
+  const img = new Image(); img.src = src; await img.decode();
+  const logo = new Image(); logo.src = "logo-light.svg"; await logo.decode();
+  const c = el("canvas", { width: img.naturalWidth, height: img.naturalHeight }), g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0);
+  const lh = 28, lw = lh * logo.naturalWidth / logo.naturalHeight;  // 14 px tall at the plot's own size
+  g.drawImage(logo, c.width - lw - 8, top ? 8 : c.height - lh - 8, lw, lh);
+  const jpg = atob(c.toDataURL("image/jpeg", 0.95).split(",")[1]), W = c.width / 2, H = c.height / 2;
+  const draw = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`,
+    `<< /Type /XObject /Subtype /Image /Width ${c.width} /Height ${c.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n${jpg}\nendstream`,
+    `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`];
+  let out = "%PDF-1.4\n";
+  const offsets = objs.map((o, i) => { const at = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join("")
+       + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Blob([Uint8Array.from(out, ch => ch.charCodeAt(0))], { type: "application/pdf" });  // latin1: one byte per char
+}
+
+// a .zip of [name, blob] pairs, each deflated by the browser (CompressionStream), with the CRC-32 zip asks for
+const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc32 = b => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+async function zip(files) {
+  const parts = [], dir = [], u16 = v => [v & 255, v >>> 8 & 255], u32 = v => [...u16(v & 0xffff), ...u16(v >>> 16)];
+  const d = new Date();  // zip times are local, in 2 s steps
+  const time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, date = d.getFullYear() - 1980 << 9 | d.getMonth() + 1 << 5 | d.getDate();
+  let at = 0;
+  for (const [name, blob] of files) {
+    const raw = new Uint8Array(await blob.arrayBuffer()), crc = crc32(raw), fn = new TextEncoder().encode(name);
+    const packed = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+    const common = [...u16(20), ...u16(0x0800), ...u16(8), ...u16(time), ...u16(date), ...u32(crc), ...u32(packed.length), ...u32(raw.length), ...u16(fn.length), ...u16(0)];
+    const local = Uint8Array.from([...u32(0x04034b50), ...common]);  // 0x0800: UTF-8 names; method 8: deflate
+    dir.push(Uint8Array.from([...u32(0x02014b50), ...u16(20), ...common, ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(at)]), fn);
+    parts.push(local, fn, packed); at += local.length + fn.length + packed.length;
+  }
+  const size = dir.reduce((n, d) => n + d.length, 0);
+  const end = Uint8Array.from([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(size), ...u32(at), ...u16(0)]);
+  return new Blob([...parts, ...dir, end], { type: "application/zip" });
+}
+
+// a plot with its save buttons: name is the file name stem, data() gives the CSV of what went into the plot
+// a plot: draw(w, h) gives its image at w x h CSS px, redrawn to fill its box whenever the box changes size; draw() is its
+// standard size, for the PDF. Its tab's bar shows .saves
+const fit = new ResizeObserver(es => es.forEach(e => e.target.redraw()));
+function graph(draw, alt, name, data, min = [0, 0], markTop = false) {  // min: below this plot area it is hidden, too small to read
+  const img = el("img", { alt }), note = el("p", { className: "muted too-small", textContent: "expand to view plot", hidden: true });
+  const box = el("div", { className: "plot" }, img, note);
+  box.redraw = () => {
+    const W = box.clientWidth, H = box.clientHeight, small = W < min[0] || H < min[1];
+    img.hidden = small; note.hidden = !small || !W;
+    box.parentElement?.classList.toggle("plot-small", small);  // hides the legend too (keeping its room, so the plot area stays put)
+    if (small) return void (box.w = box.h = 0);
+    const w = Math.floor(Math.min(W, 3 * H)), h = Math.floor(Math.min(H, 3 * W));  // never past 3:1 either way: blank space instead
+    if (w > 40 && h > 40 && (w !== box.w || h !== box.h)) { box.w = w; box.h = h; img.src = draw(w, h); }
+  };
+  fit.observe(box);
+  box.saves = [
+    el("button", { textContent: "Save PDF", onclick: async () => download(await pdfOf(draw(), markTop), safe(name) + ".pdf") }),
+    el("button", { textContent: "Save CSV", onclick: () => download(data(), safe(name) + ".csv") })];
+  return box;
+}
+
+// the export pane: tick what goes in; an HDF5 of the study and/or a CSV summary
+const EXPORT = [
+  ["combined", "Retrieval of each observation (all its files together)", true],
+  ["spectra", "Spectra", true],
+  ["system", "System parameters (R*, Mp)", true],
+  ["summary", "Summary table, CSV (16, 50, 84 % of each parameter)", true],
+];
+$("export-pane").replaceChildren(el("form", { method: "dialog" }, el("h3", { textContent: "Export" }),
+  ...EXPORT.map(([k, text, on]) => el("label", {}, el("input", { type: "checkbox", name: k, checked: on }), text)),
+  el("div", { className: "buttons" }, el("button", { value: "cancel", textContent: "Cancel" }), el("button", { value: "export", className: "primary", textContent: "Export" }))));
+$("export-pane").onclose = () => { if ($("export-pane").returnValue === "export") exportStudy(Object.fromEntries(EXPORT.map(([k]) => [k, $("export-pane").querySelector(`[name=${k}]`).checked]))).catch(e => warn(2, "export failed: " + e.message)); };
+
+async function exportStudy(tick) {
+  if (!folders.length) return warn(1, "export: nothing to export");
+  if (pending && (tick.combined || tick.summary)) return warn(1, "export: wait for the retrievals to finish");  // else old draws beside new inputs
+  const labels = window.modelMeta?.labels ?? LABELS;  // column names as the live page writes them (temperature_k, ...)
+  const date = new Date().toISOString().slice(0, 19) + "Z", stem = `study_${date.slice(0, 10)}`, out = [];
+  if (tick.combined || tick.spectra || tick.system) {
+    const h5 = (await import(H5WASM)).default, { FS } = await h5.ready, path = `out${nextId++}.h5`;
+    const file = new h5.File(path, "w");
+    const samples = (where, r) => { file.create_dataset({ name: `${where}/samples`, data: r.x, shape: [r.n, D], dtype: "<f4" }); file.get(`${where}/samples`).create_attribute("columns", labels); };
+    for (const [k, v] of [["generator", "stixa"], ["stixa_version", STIXA_VERSION], ["model", `seed${loadedModel + 1}`], ["date_run_utc", date], ["labels", labels]]) file.create_attribute(k, v);
+    file.create_attribute("n_samples", ns, null, "<i8");
+    const used = new Set();
+    for (const f of folders) {
+      let g = safe(f.name); while (used.has(g)) g += "_"; used.add(g);  // group names must be unique
+      file.create_group(g);
+      if (tick.system && f.rs > 0) file.get(g).create_attribute("star_radius_rsun", f.rs);
+      if (tick.system && f.mp > 0) file.get(g).create_attribute("planet_mass_mjup", f.mp);
+      if (tick.combined && f.run.x) samples(g, f.run);
+      const usedE = new Set();
+      if (tick.spectra) for (const e of f.entries.filter(e => e.spectrum)) {
+        let n = safe(e.name); while (usedE.has(n)) n += "_"; usedE.add(n);  // (a b.dat and a_b.dat)
+        const ge = `${g}/${n}`; file.create_group(ge); file.create_group(`${ge}/spectrum`);
+        for (const k of ["wl", "width", "depth", "sigma"]) file.create_dataset({ name: `${ge}/spectrum/${k}`, data: Float64Array.from(e.spectrum[k]), dtype: "<d" });
+      }
+    }
+    file.close();
+    out.push([stem + ".h5", new Blob([FS.readFile(path)], { type: "application/x-hdf5" })]);
+    FS.unlink(path);
+  }
+  if (tick.summary) {
+    const rows = folders.filter(f => f.run.summary).map(f => [f.name, f.rs ?? "", f.mp ?? "", ...f.run.summary.flat().map(v => +v.toPrecision(5))]);
+    out.push([stem + "_summary.csv", csv(["observation", "star_radius_rsun", "planet_mass_mjup", ...LABELS.flatMap(l => [16, 50, 84].map(p => `${l} p${p}`))], rows)]);
+  }
+  if (out.length === 1) download(out[0][1], out[0][0]);
+  else if (out.length) download(await zip(out), stem + ".zip");  // several files: one download
+}
+
+// ---- menus and actions -----------------------------------------------------
+function pick(accept, onFiles) {  // opens the file picker
+  $("picker").value = ""; $("picker").accept = accept;
+  $("picker").onchange = () => $("picker").files.length && onFiles([...$("picker").files]);
+  $("picker").click();
+}
+
+const ACTIONS = {
+  "new": (ask = true) => {
+    if (ask && folders.length && !confirm("Clear this study and start a new one?")) return;
+    study++;
+    folders.forEach(f => f.run.version++);
+    folders = []; popMeta = new Map(); undoStack = []; showUndo();
+    [...views.values()].forEach(v => v.panel.close()); preview = null; dock.getPanel("warnings")?.api.close();  // a new study starts with no tabs
+    warnings = []; renderWarnings();
+    renderTree(); renderResults(); showRuns();
+  },
+  "new-folder": () => { let k = 1; while (folders.some(q => q.name.toLowerCase() === `observation ${k}`)) k++; findFolder(`observation ${k}`); renderTree(); showRuns(); },
+  "undo": () => undo(),
+  "collapse": () => { folders.forEach(f => f.open = false); tree?.expandAll(false); },
+  "close-tabs": () => { [...views.values()].forEach(v => v.panel.close()); preview = null; },
+  "show-warnings": () => showPanel("warnings"),
+  "import": () => pick(".csv,.dat", files => importFiles(files)),
+  "model": () => $("model-pane").showModal(),
+  "plot": () => openView(null, { kind: "population", an: { y: NONE, x: NONE } }),  // a new population plot, to be set up in its tab
+  "export": () => { $("export-pane").returnValue = ""; $("export-pane").showModal(); },  // else Esc repeats the last export
+  "demo": () => { ACTIONS.new(); if (!folders.length) loadDemo(); },  // in place of this study, after asking if it has anything in it
+  "about": () => { $("about-version").textContent = STIXA_VERSION; $("about-pane").showModal(); },
+};
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-act]");
+  if (b) { ACTIONS[b.dataset.act](); b.closest("details")?.removeAttribute("open"); }
+  for (const d of document.querySelectorAll("#menubar details[open], .pick[open]"))  // click outside closes menus
+    if (!d.contains(e.target)) d.removeAttribute("open");
+  if (!$("ctx").contains(e.target)) hideMenu();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") hideMenu(); });
+
+// the demo project: real spectra with their R*, Mp, so first-time visitors (and testing) start with something
+const DEMO = ["GJ3470b_B19_G430L", "GJ3470b_B19_G750L", "GJ3470b_B19_G141", "HAT-P-11b_C19_G430L",
+              "HAT-P-11b_C19_G750L", "HAT-P-11b_C19_G102", "HAT-P-11b_C19_G141", "HAT-P-12b_S16_G430L",
+              "HAT-P-12b_S16_G750L", "HAT-P-12b_S16_G141", "HAT-P-18b_T18_G141", "HAT-P-26b_W17_G750L",
+              "HAT-P-26b_W17_G102", "HAT-P-26b_W17_G141", "HD3167c_G21_G141", "TOI-270d_ME23_G141",
+              "WASP-107b_S18_G102", "WASP-107b_S18_G141"];  // one file per instrument (grating)
+let study = 0;  // bumped by New study, so a demo still loading does not land in the new, blank one
+async function loadDemo() {
+  const mine = study;
+  try {
+    const get = async name => { const r = await fetch("demo-project/" + name); if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`); return new File([await r.text()], name); };
+    const files = await Promise.all(DEMO.map(n => get(n + ".dat")));  // R*, Mp and the planet are in each file's header
+    if (mine !== study) return;
+    await importFiles(files);
+    // HAT-P-11b (four instruments): its spectra top right, above the population plot; on the left its posterior,
+    // with HAT-P-18b's file in a tab behind it
+    const four = folders.find(f => f.name === "HAT-P-11b");
+    const pop = [...views.values()].find(v => v.kind === "population") ?? (four && mine === study ? openView(null, { kind: "population", an: { y: 7, x: 4 } }) : null);  // after New study there's none
+    if (four && mine === study) {
+      openView(four, { kind: "spectrum", position: pop ? { referenceGroup: pop.panel.group, direction: "above" } : undefined });
+      const one = folders.find(f => f.name === "HAT-P-18b")?.entries[0];  // the tutorial's one-mode file, left open under the posterior
+      const left = one && openView(one, { kind: "file", position: { direction: "left" } });
+      openView(four, { kind: "posterior", position: left ? { referenceGroup: left.panel.group } : { direction: "left" } });
+    }
+  } catch (e) { warn(1, "demo project failed to load: " + e.message); }
+}
+
+
+// (start-up is in the module below, once the layout and tree libraries have loaded)
+</script>
+<script src="tour.js"></script>
+
+<script type="module">
+// the interface libraries: dockview (dockable tabs and panes) and wunderbaum (the explorer tree)
+import { createDockview, themeLight } from "https://cdn.jsdelivr.net/npm/dockview@8.11.1/dist/package/main.esm.mjs";
+import { Wunderbaum } from "https://cdn.jsdelivr.net/npm/wunderbaum@0.15.0/dist/wunderbaum.esm.min.js";
+
+dock = createDockview($("dock"), {
+  theme: themeLight,
+  dndEdges: false,  // no drop strip along the layout's outer edges: a dragged tab joins a pane, or splits one in half
+  createComponent: ({ id, name }) => {
+    if (name === "view") return viewComponent(id);
+    const element = el("div", { className: "panel" });
+    if (name === "warnings") return { element, init: () => { warnEl = element; renderWarnings(); }, dispose: () => { warnEl = null; } };
+  },
+  createTabComponent: ({ name }) => name === "tab" ? tabComponent() : undefined,
+  createWatermarkComponent: () => ({ element: el("div", { className: "empty-hint" },
+    el("div", {}, el("img", { src: "logo-background.svg", alt: "", className: "logo" }))), init: () => {} }),
+});
+// drags from the explorer (open the item where it lands) and files from the computer (import them)
+dock.onUnhandledDragOver(e => {
+  const types = e.nativeEvent.dataTransfer?.types ?? [];
+  if (types.includes("application/x-stixa") || types.includes("Files")) e.accept();
+});
+dock.onDidDrop(e => {
+  const dt = e.nativeEvent.dataTransfer; if (!dt) return;
+  const key = dt.getData("application/x-stixa"), t = key && fromKey(key);
+  if (t) {
+    // a drop reports top/bottom/left/right/center; placing a panel takes above/below/left/right/within
+    const dir = { top: "above", bottom: "below", center: "within" }[e.position] ?? e.position;
+    openView(t, { position: e.group ? { referenceGroup: e.group, direction: dir } : { direction: dir === "within" ? "right" : dir } });
+  } else if (dt.files.length) importFiles([...dt.files]);
+});
+
+tree = new Wunderbaum({
+  element: $("explorer"), source: [], iconMap: "bootstrap", rowHeightPx: 24, quicksearch: true,
+  types: { folder: { icon: "bi bi-folder2" }, file: { icon: "bi bi-file-earmark-bar-graph" }, system: { icon: "bi bi-sliders2" } },
+  click: e => { if (e.info.region !== "expander" && fromKey(e.node.key)) showPreview(fromKey(e.node.key)); },
+  dblclick: e => { if (fromKey(e.node.key)) pinView(fromKey(e.node.key)); return false; },
+  keydown: e => {
+    const t = e.node && fromKey(e.node.key); if (!t || tree.isEditingTitle()) return;  // Enter in a rename box finishes the rename
+    const k = e.info.canonicalName;
+    if (k === "Enter") { pinView(t); return false; }
+    if (k === "Delete" || k === "Meta+Backspace") { removeItem(t); return false; }
+  },
+  render: e => decorate(e.node, e.nodeElem),
+  edit: {
+    trigger: ["F2", "macEnter"], select: true,
+    beforeEdit: e => e.node.type === "folder",
+    apply: e => { const f = fromKey(e.node.key), name = e.newValue.trim(); setTimeout(() => rename(f, name)); },  // after the tree has finished its own edit
+  },
+  dnd: {
+    effectAllowed: "all", dropEffectDefault: "move", preventNonNodes: false, autoExpandMS: 600,
+    dragStart: e => {
+      if (e.node.type === "system") return false;
+      e.event.dataTransfer.setData("application/x-stixa", e.node.key);  // also lets the item be dropped into a pane
+      return true;
+    },
+    // only a folder takes a drop: a file from another folder, or files from the computer
+    dragEnter: e => e.node.type === "folder" && (!e.sourceNode || e.sourceNode.type === "file" && fromKey(e.node.key) !== fromKey(e.sourceNode.key).folder) ? "over" : false,
+    drop: e => {  // the tree calls drop even where dragEnter said no
+      e.event.handledByTree = true;
+      const t = fromKey(e.node.key), into = t && (t.sysOf ?? folderOf(t));  // files from the computer on a file row go to its folder
+      if (!into) return;
+      if (e.sourceNode) { if (e.node.type === "folder" && e.sourceNode.type === "file") moveItem(fromKey(e.sourceNode.key), into); }
+      else if (e.event.dataTransfer.files.length) importFiles([...e.event.dataTransfer.files], into);
+    },
+  },
+});
+$("explorer").addEventListener("contextmenu", ev => { const n = Wunderbaum.getNode(ev); if (n && fromKey(n.key)) contextMenu(ev, fromKey(n.key)); });
+
+// to start: log Mp against Rp (the demo project puts its tabs around it)
+openView(null, { kind: "population", an: { y: 7, x: 4 } });
+modelReady.then(m => { window.modelMeta = m.meta; renderResults(); refreshTabs(); }, () => {});
+renderTree(); renderWarnings(); showRuns();
+loadDemo().then(() => localStorage.getItem("stixa-tour-done") || startTour());  // first visit: the tutorial, on the demo study
+</script>
+</body>
+</html>

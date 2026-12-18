@@ -1,0 +1,8 @@
+# planet = HAT-P-11b
+# star_radius_rsun = 0.76
+# planet_mass_mjup = 0.0787
+# wavelength_um transit_depth transit_depth_error bin_width_um
+0.3735 0.00335009 0.00013544 0.055
+0.4285 0.0033884 5.239e-05 0.055
+0.4835 0.00339656 3.613e-05 0.055
+0.5385 0.00337793 3.371e-05 0.055
